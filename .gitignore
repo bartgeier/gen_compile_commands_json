@@ -1,0 +1,11 @@
+**/build
+**/.cache
+**/trash
+*.exe
+
+nob
+nob.old
+
+nob.exe
+nob.old.exe
+
