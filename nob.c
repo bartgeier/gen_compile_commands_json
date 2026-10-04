@@ -17,9 +17,12 @@ bool make_directorys(bool const clean) {
                 ok &= nob_walk_dir(TOOLS_DIR, delete_entry, .post_order = true);
                 return ok;
         }
+        printf("-----------------------------------------------------------------\n");
+        nob_log(NOB_INFO, "make_directorys");
         ok = nob_mkdir_if_not_exists(TOOLS_DIR);
         ok &= nob_mkdir_if_not_exists(BUILD_DIR);
         ok &= nob_mkdir_if_not_exists(CGTEST_DIR);
+        printf("-----------------------------------------------------------------\n");
         printf("\n");
         return ok;
 }
@@ -27,6 +30,8 @@ bool make_directorys(bool const clean) {
 bool download_tool_cgtest(void) {
         bool ok = true;
         if (!nob_file_exists(CGTEST_DIR"/cgtest.c")) { 
+                printf("-----------------------------------------------------------------\n");
+                nob_log(NOB_INFO, "download_tool_cgtest");
                 Nob_Cmd cmd = {0};
                 nob_cmd_append(&cmd, "curl");
                 nob_cmd_append(&cmd, "-L");
@@ -35,6 +40,7 @@ bool download_tool_cgtest(void) {
                 nob_cmd_append(&cmd, "--output", CGTEST_DIR"/cgtest.c");
                 ok &= nob_cmd_run_sync(cmd);
                 cmd.count = 0;
+                printf("-----------------------------------------------------------------\n");
                 printf("\n");
         }
         return true;
@@ -43,7 +49,8 @@ bool download_tool_cgtest(void) {
 bool build_tool_cgtest(void) { 
         bool ok = true;
         if (!nob_file_exists("build/cgtest")) { 
-                nob_log(NOB_INFO, "build_cgtest");
+                printf("-----------------------------------------------------------------\n");
+                nob_log(NOB_INFO, "build_tool_cgtest");
                 Nob_Cmd cmd = {0};
                 nob_cmd_append(&cmd, "gcc");
                 nob_cmd_append(&cmd, "tools/cgtest/cgtest.c");
@@ -58,7 +65,9 @@ bool build_tool_cgtest(void) {
 }
 
 int main(int argc, char **argv) {
-        NOB_GO_REBUILD_URSELF(argc, argv);
+       setvbuf(stdout, NULL, _IOLBF, 0);  /* oder _IONBF */
+       NOB_GO_REBUILD_URSELF(argc, argv);
+        printf("\n");
         bool ok = true;
         struct {
                 bool clean;
@@ -69,15 +78,24 @@ int main(int argc, char **argv) {
         }
 
         ok &= make_directorys(flag.clean);
-        if (flag.clean) return 1;
+        if (flag.clean) return !ok;
 
         ok &= download_tool_cgtest();
         ok &= build_tool_cgtest();
 
+        printf("-----------------------------------------------------------------\n");
         Nob_Cmd cmd;
-        nob_cmd_append(&cmd, BUILD_DIR"/cgtest", "-h");
+        nob_cmd_append(&cmd, BUILD_DIR"/cgtest", "--help");
         nob_cmd_run_sync(cmd);
         cmd.count = 0;
-        return 1;
-}
+        printf("-----------------------------------------------------------------\n");
+        printf("\n");
 
+        printf("-----------------------------------------------------------------\n");
+        nob_cmd_append(&cmd, BUILD_DIR"/cgtest", "--run", "tests/cgtest", "--time");
+        nob_cmd_run_sync(cmd);
+        cmd.count = 0;
+        printf("-----------------------------------------------------------------\n");
+        printf("\n");
+        return !ok;
+}
