@@ -1,5 +1,5 @@
 {
-    "compiler_command": "gcc -std=c99 -O0 -Wall -Wextra -pedantic-errors",
+    "compiler_command": "gcc -std=c89 -O0 -Wall -Wextra -pedantic-errors",
     "msvc": false,
     "single_translation_unit": true,
     "include_paths": [
