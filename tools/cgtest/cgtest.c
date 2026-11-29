@@ -2379,6 +2379,8 @@ typedef struct {
     CPathList  test_directories;  /* absolute dirs scanned for test_*.c files */
     int        msvc;              /* optional, defaults to 0; see cgtest_runner.h */
     int        single_translation_unit; /* optional, defaults to 0; see cgtest_runner.h */
+    int        bad_separators;    /* nonzero: loaded, but a comma is missing or extra, so
+                                   * it is not valid JSON and --init cannot patch it */
 } CGTestProject;
 
 /* Parses "json" (a "length"-byte buffer, not necessarily NUL-terminated)
@@ -2754,6 +2756,15 @@ CGTestProject cgtest_project_parse(const char *json, size_t length, const char *
                 CGTEST_PROJECT_FIELD_NAMES[i], strlen(CGTEST_PROJECT_FIELD_NAMES[i]), "\"");
             return cgtest_project_fail(&project, error_buf);
         }
+    }
+
+    /* jsmn accepts a missing or extra comma, --init's stricter scan does
+     * not - flag such a file so --run can warn about it. */
+    {
+        int has_msvc;
+        int has_single_translation_unit;
+        project.bad_separators = !cgtest_project_scan_optional_fields(json, length, &has_msvc,
+                                                                      &has_single_translation_unit);
     }
 
     project.ok = 1;
@@ -3222,7 +3233,7 @@ static const char *const CGTEST_H_TEMPLATE_EXPECT_TRUE =
     "#define EXPECT_TRUE(cond) \\\n"
     "    do { \\\n"
     "        if (!(cond)) { \\\n"
-    "            fprintf(stderr, \"%s:%d: FAIL: EXPECT_TRUE(%s)\\n\", cgtest_relpath(__FILE__), __LINE__, #cond); \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: EXPECT_TRUE(%s)\\n\", cgtest_relpath(__FILE__), __LINE__, #cond); \\\n"
     "            cgtest_failed = 1; \\\n"
     "        } \\\n"
     "    } while (0)\n"
@@ -3232,7 +3243,7 @@ static const char *const CGTEST_H_TEMPLATE_EXPECT_FALSE =
     "#define EXPECT_FALSE(cond) \\\n"
     "    do { \\\n"
     "        if (cond) { \\\n"
-    "            fprintf(stderr, \"%s:%d: FAIL: EXPECT_FALSE(%s)\\n\", cgtest_relpath(__FILE__), __LINE__, #cond); \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: EXPECT_FALSE(%s)\\n\", cgtest_relpath(__FILE__), __LINE__, #cond); \\\n"
     "            cgtest_failed = 1; \\\n"
     "        } \\\n"
     "    } while (0)\n"
@@ -3242,7 +3253,7 @@ static const char *const CGTEST_H_TEMPLATE_ASSERT_TRUE =
     "#define ASSERT_TRUE(cond) \\\n"
     "    do { \\\n"
     "        if (!(cond)) { \\\n"
-    "            fprintf(stderr, \"%s:%d: FAIL: ASSERT_TRUE(%s)\\n\", cgtest_relpath(__FILE__), __LINE__, #cond); \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: ASSERT_TRUE(%s)\\n\", cgtest_relpath(__FILE__), __LINE__, #cond); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            cgtest_fatal_failed = 1; \\\n"
     "            return; \\\n"
@@ -3254,7 +3265,7 @@ static const char *const CGTEST_H_TEMPLATE_ASSERT_FALSE =
     "#define ASSERT_FALSE(cond) \\\n"
     "    do { \\\n"
     "        if (cond) { \\\n"
-    "            fprintf(stderr, \"%s:%d: FAIL: ASSERT_FALSE(%s)\\n\", cgtest_relpath(__FILE__), __LINE__, #cond); \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: ASSERT_FALSE(%s)\\n\", cgtest_relpath(__FILE__), __LINE__, #cond); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            cgtest_fatal_failed = 1; \\\n"
     "            return; \\\n"
@@ -3281,9 +3292,9 @@ static const char *const CGTEST_H_TEMPLATE_CMP_INT1 =
     "        if (cgtest_lhs_ fail_op cgtest_rhs_) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_CMP_INT2 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #lhs, #rhs); \\\n"
-    "            fprintf(stderr, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
+    "            fprintf(stdout, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            on_fail; \\\n"
     "        } \\\n"
@@ -3314,9 +3325,9 @@ static const char *const CGTEST_H_TEMPLATE_CMP_UINT1 =
     "        if (cgtest_lhs_ fail_op cgtest_rhs_) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_CMP_UINT2 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #lhs, #rhs); \\\n"
-    "            fprintf(stderr, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
+    "            fprintf(stdout, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            on_fail; \\\n"
     "        } \\\n"
@@ -3374,9 +3385,9 @@ static const char *const CGTEST_H_TEMPLATE_CMP_FLOAT3 =
     "        if (cgtest_diff_ fail_op cgtest_tol_) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_CMP_FLOAT4 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #lhs, #rhs); \\\n"
-    "            fprintf(stderr, fmt, cgtest_lhs_, cgtest_rhs_, cgtest_diff_, cgtest_tol_); \\\n"
+    "            fprintf(stdout, fmt, cgtest_lhs_, cgtest_rhs_, cgtest_diff_, cgtest_tol_); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            on_fail; \\\n"
     "        } \\\n"
@@ -3417,9 +3428,9 @@ static const char *const CGTEST_H_TEMPLATE_CMP_DOUBLE3 =
     "        if (cgtest_diff_ fail_op cgtest_tol_) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_CMP_DOUBLE4 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #lhs, #rhs); \\\n"
-    "            fprintf(stderr, fmt, cgtest_lhs_, cgtest_rhs_, cgtest_diff_, cgtest_tol_); \\\n"
+    "            fprintf(stdout, fmt, cgtest_lhs_, cgtest_rhs_, cgtest_diff_, cgtest_tol_); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            on_fail; \\\n"
     "        } \\\n"
@@ -3461,9 +3472,9 @@ static const char *const CGTEST_H_TEMPLATE_NEAR_DOUBLE1 =
     "        if (cgtest_diff_ > cgtest_tol_) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_NEAR_DOUBLE2 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #expected, #actual, #abs_error); \\\n"
-    "            fprintf(stderr, \"  expected: %g\\n  actual:   %g\\n  diff:     %g (max allowed: %g)\\n\", \\\n"
+    "            fprintf(stdout, \"  expected: %g\\n  actual:   %g\\n  diff:     %g (max allowed: %g)\\n\", \\\n"
     "                    cgtest_exp_, cgtest_act_, cgtest_diff_, cgtest_tol_); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            on_fail; \\\n"
@@ -3501,9 +3512,9 @@ static const char *const CGTEST_H_TEMPLATE_CMP_FLOAT_ORD1 =
     "        if (cgtest_lhs_ fail_op cgtest_rhs_) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_CMP_FLOAT_ORD2 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #lhs, #rhs); \\\n"
-    "            fprintf(stderr, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
+    "            fprintf(stdout, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            on_fail; \\\n"
     "        } \\\n"
@@ -3518,9 +3529,9 @@ static const char *const CGTEST_H_TEMPLATE_CMP_DOUBLE_ORD1 =
     "        if (cgtest_lhs_ fail_op cgtest_rhs_) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_CMP_DOUBLE_ORD2 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #lhs, #rhs); \\\n"
-    "            fprintf(stderr, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
+    "            fprintf(stdout, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            on_fail; \\\n"
     "        } \\\n"
@@ -3663,9 +3674,9 @@ static const char *const CGTEST_H_TEMPLATE_CMP_PTR1 =
     "        if (cgtest_lhs_ fail_op cgtest_rhs_) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_CMP_PTR2 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #lhs, #rhs); \\\n"
-    "            fprintf(stderr, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
+    "            fprintf(stdout, fmt, cgtest_lhs_, cgtest_rhs_); \\\n"
     "            cgtest_failed = 1; \\\n"
     "            on_fail; \\\n"
     "        } \\\n"
@@ -3702,7 +3713,7 @@ static const char *const CGTEST_H_TEMPLATE_CMP_STR1 =
     "        if (strcmp(cgtest_lhs_, cgtest_rhs_) fail_op 0) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_CMP_STR2 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #lhs, #rhs); \\\n"
     "            cgtest_print_str_field(lhs_label, cgtest_lhs_); \\\n"
     "            cgtest_print_str_field(rhs_label, cgtest_rhs_); \\\n"
@@ -3746,7 +3757,7 @@ static const char *const CGTEST_H_TEMPLATE_CMP_STR_NOCASE1 =
     "        if (cgtest_strcasecmp(cgtest_lhs_, cgtest_rhs_) fail_op 0) { \\\n";
 
 static const char *const CGTEST_H_TEMPLATE_CMP_STR_NOCASE2 =
-    "            fprintf(stderr, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
+    "            fprintf(stdout, \"%s:%d: FAIL: \" macro_name \"(%s, %s)\\n\", \\\n"
     "                    cgtest_relpath(__FILE__), __LINE__, #lhs, #rhs); \\\n"
     "            cgtest_print_str_field(lhs_label, cgtest_lhs_); \\\n"
     "            cgtest_print_str_field(rhs_label, cgtest_rhs_); \\\n"
@@ -4825,6 +4836,259 @@ void cgtest_runner_free(CGTestRunResult *result);
 
 /*** End of inlined file: cgtest_runner.h ***/
 
+#define GEN_COMPILE_COMMANDS_IMPLEMENTATION
+
+/*** Start of inlined file: gen_compile_commands.h ***/
+#ifndef GEN_COMPILE_COMMANDS_H
+#define GEN_COMPILE_COMMANDS_H
+
+#include <stdint.h>
+#include <stdlib.h>
+
+/*
+ * generate_compile_commands
+ *
+ * Writes a JSON compilation database named compile_commands.json,
+ * which tools like clangd read to learn how each source file is
+ * compiled. One entry is written per source file; all entries share
+ * the same directory and command.
+ *
+ *   project_directory_abs_path  absolute path of the project, written
+ *                               to every "directory" field
+ *   commands                    the compiler command split into words,
+ *                               joined with spaces into "command"
+ *   source_files                one "file" entry per name
+ *   build_path                  directory the file is written to. A path
+ *                               starting with '/' (absolute path)
+ *                               is used as it is, any other path is relative to
+ *                               project_directory_abs_path. The directory
+ *                               must already exist.
+ *
+ * Returns 0 on success, 1 if the file could not be created or written
+ * or if a path is too long (limit 4095 characters).
+ *
+ * Example output:
+ * [
+ *   {
+ *     "directory": "/home/user/project",
+ *     "command": "gcc -DMACRO_ON -I inc -I header -o build/xxx",
+ *     "file": "hello.c"
+ *   },
+ *   {
+ *     "directory": "/home/user/project",
+ *     "command": "gcc -DMACRO_ON -I inc -I header -o build/xxx",
+ *     "file": "world.c"
+ *   }
+ * ]
+ */
+int generate_compile_commands(
+        char const *project_directory_abs_path,
+        const char **commands, const size_t number_of_commands,
+        const char **source_files, const size_t number_of_files,
+        const char *build_path
+);
+
+#endif
+
+/* #define GEN_COMPILE_COMMANDS_IMPLEMENTATION */
+#if defined(GEN_COMPILE_COMMANDS_IMPLEMENTATION) && !defined(GEN_COMPILE_COMMANDS_IMPLEMENTATION_DONE)
+#define GEN_COMPILE_COMMANDS_IMPLEMENTATION_DONE
+
+#include <string.h>
+#include <stdio.h>
+
+typedef struct json_tag {
+        FILE *file;
+        uint32_t indentation_level;
+}Json_t;
+
+/* Joins two path pieces with exactly one '/' between them.
+ * An empty piece is skipped. Returns 0 on success, 1 if the result
+ * (including the terminating '\0') does not fit into out_size. */
+static int join_path(char *out, size_t out_size, const char *a, const char *b) {
+    size_t len_a = strlen(a);
+    size_t len_b = strlen(b);
+    const char *sep = "/";
+    if (len_a == 0 || len_b == 0 || a[len_a - 1] == '/') sep = "";
+    if (len_a + strlen(sep) + len_b + 1 > out_size) return 1;
+    sprintf(out, "%s%s%s", a, sep, b);
+    return 0;
+}
+
+static FILE *open_in_dir(const char *dir, const char *name, const char *mode) {
+    char path[4096];
+    if (join_path(path, sizeof path, dir, name) != 0) return NULL;
+    return fopen(path, mode);
+}
+
+static void Json_append_char_escaped(Json_t *self, char const chr) {
+    switch (chr) {
+    case '"':
+    case '\\':
+        fputc('\\', self->file);
+        fputc(chr, self->file);
+        break;
+    case '\n':
+        fputc('\\', self->file);
+        fputc('n', self->file);
+        break;
+    case '\r':
+        fputc('\\', self->file);
+        fputc('r', self->file);
+        break;
+    case '\t':
+        fputc('\\', self->file);
+        fputc('t', self->file);
+        break;
+    default:
+        if ((unsigned char)chr < 0x20) {
+            fprintf(self->file, "\\u%04x", (unsigned int)(unsigned char)chr);
+        } else {
+            fputc(chr, self->file);
+        }
+        break;
+    }
+}
+
+static void Json_append_linefeed(Json_t *self) {
+    fputc('\n', self->file);
+}
+
+static void Json_append_indent(Json_t *self) {
+    uint32_t i;
+    for (i = 0; i < self->indentation_level; i++) {
+        fputs("  ", self->file);
+    }
+}
+
+static void Json_append_cstring(Json_t *self, char const *cstring) {
+    uint32_t i;
+    size_t size = strlen(cstring);
+    for (i = 0; i < size; i++) {
+        Json_append_char_escaped(self, cstring[i]);
+    }
+}
+
+static void Json_append_begin_struct(Json_t *self) {
+    Json_append_indent(self);
+    Json_append_cstring(self, "{");
+    Json_append_linefeed(self);
+    self->indentation_level++;
+}
+
+static void Json_append_begin_array(Json_t *self) {
+    Json_append_indent(self);
+    Json_append_cstring(self, "[");
+    Json_append_linefeed(self);
+    self->indentation_level++;
+}
+
+static void Json_append_end_struct(Json_t *self) {
+    self->indentation_level--;
+    Json_append_linefeed(self);
+    Json_append_indent(self);
+    Json_append_char_escaped(self, '}');
+}
+
+static void Json_append_end_array(Json_t *self) {
+    self->indentation_level--;
+    Json_append_linefeed(self);
+    Json_append_indent(self);
+    Json_append_char_escaped(self, ']');
+}
+
+static void Json_append_nextProperty(Json_t *self) {
+    fputc(',', self->file);
+    Json_append_linefeed(self);
+}
+
+static void Json_append_key(Json_t *self, char const *key) {
+    Json_append_indent(self);
+    fputc('"', self->file);
+    Json_append_cstring(self, key);
+    fputs("\": ", self->file);
+}
+
+static void Json_append_value_TypString(Json_t *self, char const *value) {
+    fputc('"', self->file);
+    Json_append_cstring(self, value);
+    fputc('"', self->file);
+}
+
+static void Json_append_values_TypString(Json_t *self, const char **commands, const size_t number_of_commands) {
+    uint32_t i;
+    fputc('"', self->file);
+    for (i = 0; i < number_of_commands; i++) {
+        Json_append_cstring(self, commands[i]);
+        if (i + 1 < number_of_commands) {
+            fputc(' ', self->file);
+        }
+    }
+    fputc('"', self->file);
+}
+
+int generate_compile_commands(
+    char const *project_directory_abs_path,
+    const char **commands, const size_t number_of_commands,
+    const char **source_files, const size_t number_of_files,
+    const char *build_path
+) {
+    uint32_t is;
+    char directory[4096];
+    Json_t json = {
+            NULL,         /* file */
+            0             /* indentation_level */
+    };
+
+    /* an absolute build_path is used as is, a relative one is taken
+     * relative to the project directory */
+    if (build_path[0] == '/') {
+        json.file = open_in_dir(build_path, "compile_commands.json", "w");
+    } else {
+        if (join_path(directory, sizeof(directory), project_directory_abs_path, build_path) != 0) {
+            return 1;
+        }
+        json.file = open_in_dir(directory, "compile_commands.json", "w");
+    }
+    if (json.file == NULL) { return 1; }
+
+    Json_append_begin_array(&json);
+    for (is = 0; is < number_of_files; is++) {
+        Json_append_begin_struct(&json);
+
+        Json_append_key(&json, "directory");
+        Json_append_value_TypString(&json, project_directory_abs_path);
+        Json_append_nextProperty(&json);
+
+        Json_append_key(&json, "command");
+        Json_append_values_TypString(&json, commands, number_of_commands);
+        Json_append_nextProperty(&json);
+
+        Json_append_key(&json, "file");
+        Json_append_value_TypString(&json, source_files[is]);
+
+        Json_append_end_struct(&json);
+
+        if (is + 1 < number_of_files) {
+            Json_append_nextProperty(&json);
+        }
+    }
+    Json_append_end_array(&json);
+
+    if (ferror(json.file)) {
+        fclose(json.file);
+        return 1;
+    }
+    if (fclose(json.file) != 0) {
+        return 1;
+    }
+    return 0;
+}
+#endif
+
+/*** End of inlined file: gen_compile_commands.h ***/
+
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -5042,41 +5306,41 @@ char *cgtest_runner_generate_source(const CGTestRunnerFile *files, size_t file_c
             "\n"
             "    for (;;) {\n"
             "        if (first) {\n"
-            "            fprintf(stderr, \"%s\\\"\", prefix);\n"
+            "            fprintf(stdout, \"%s\\\"\", prefix);\n"
             "            first = 0;\n"
             "        } else {\n"
             "            for (i = 0; i < indent; i++) {\n"
-            "                fputc(' ', stderr);\n"
+            "                fputc(' ', stdout);\n"
             "            }\n"
-            "            fputc('\"', stderr);\n"
+            "            fputc('\"', stdout);\n"
             "        }\n"
             "\n") ||
         !cgtest_runner_buf_append_cstr(&buf,
             "        for (;;) {\n"
             "            c = (unsigned char)*s;\n"
             "            if (c == '\\0') {\n"
-            "                fputs(\"\\\"\\n\", stderr);\n"
+            "                fputs(\"\\\"\\n\", stdout);\n"
             "                return;\n"
             "            }\n"
             "            if (c == '\\n') {\n"
-            "                fputs(\"\\\\n\\\"\\n\", stderr);\n"
+            "                fputs(\"\\\\n\\\"\\n\", stdout);\n"
             "                s++;\n"
             "                break;\n"
             "            }\n"
             "            switch (c) {\n"
-            "                case '\\r': fputs(\"\\\\r\", stderr); break;\n"
-            "                case '\\t': fputs(\"\\\\t\", stderr); break;\n") ||
+            "                case '\\r': fputs(\"\\\\r\", stdout); break;\n"
+            "                case '\\t': fputs(\"\\\\t\", stdout); break;\n") ||
         !cgtest_runner_buf_append_cstr(&buf,
-            "                case '\\a': fputs(\"\\\\a\", stderr); break;\n"
-            "                case '\\b': fputs(\"\\\\b\", stderr); break;\n"
-            "                case '\\v': fputs(\"\\\\v\", stderr); break;\n"
-            "                case '\\f': fputs(\"\\\\f\", stderr); break;\n") ||
+            "                case '\\a': fputs(\"\\\\a\", stdout); break;\n"
+            "                case '\\b': fputs(\"\\\\b\", stdout); break;\n"
+            "                case '\\v': fputs(\"\\\\v\", stdout); break;\n"
+            "                case '\\f': fputs(\"\\\\f\", stdout); break;\n") ||
         !cgtest_runner_buf_append_cstr(&buf,
             "                default:\n"
             "                    if (c < 0x20 || c >= 0x7f) {\n"
-            "                        fprintf(stderr, \"\\\\x%02x\", (unsigned int)c);\n"
+            "                        fprintf(stdout, \"\\\\x%02x\", (unsigned int)c);\n"
             "                    } else {\n"
-            "                        fputc((int)c, stderr);\n"
+            "                        fputc((int)c, stdout);\n"
             "                    }\n"
             "                    break;\n"
             "            }\n"
@@ -5284,11 +5548,11 @@ char *cgtest_runner_generate_source(const CGTestRunnerFile *files, size_t file_c
             "\n"
             /* Without this, stdout is fully block-buffered whenever it
              * isn't a tty (piped, redirected, or captured by an
-             * editor's :make) - every printf() below would then sit
-             * buffered until exit while stderr's FAIL: lines (from
-             * EXPECT_TRUE/EXPECT_FALSE/ASSERT_TRUE/ASSERT_FALSE)
-             * appear immediately, making failures print out of
-             * chronological order.
+             * editor's :make), so progress would only show up at exit.
+             * Ordering doesn't depend on it: the whole report, FAIL:
+             * lines from cgtest.h included, goes to stdout - Windows'
+             * CRT treats _IOLBF as full buffering, so a second stream
+             * (stderr) used to print failures out of order there.
              *
              * The size argument must be nonzero: MSVC's CRT treats
              * setvbuf(..., 0) as an invalid parameter and fast-fails the
@@ -5551,6 +5815,73 @@ char *cgtest_runner_build_compile_command(const CGTestProject *project, const CG
 fail:
     free(buf.data);
     return NULL;
+}
+
+/* Writes compile_commands.json next to cgtest-runner.c so editors /
+ * language servers (clangd, nvim LSP) can resolve includes and jump
+ * around the sources. One entry per source file: project source_files,
+ * every discovered test_*.c file (also in single-TU mode, where they are
+ * only #included by the runner) and cgtest-runner.c itself. The command
+ * is the compile command without the source list and "-o". Purely a
+ * convenience: returns 0 on success, nonzero on failure, and the caller
+ * only warns - it never aborts the run. */
+static int cgtest_runner_write_compile_commands(const CGTestProject *project, const CGTestRunnerFile *files, size_t file_count,
+                                                const char *runner_c_path)
+{
+    const char *include_flag = project->msvc ? "/I\"" : "-I\"";
+    const char **words;
+    const char **sources;
+    char **owned;
+    size_t word_count = 0;
+    size_t owned_count = 0;
+    size_t source_count = 0;
+    size_t max_words = 1 + project->include_paths.count + project->test_directories.count;
+    size_t max_sources = project->source_files.count + file_count + 1;
+    size_t i;
+    int rc = 1;
+
+    words = (const char **)malloc(max_words * sizeof(char *));
+    owned = (char **)malloc(max_words * sizeof(char *));
+    sources = (const char **)malloc(max_sources * sizeof(char *));
+    if (words == NULL || owned == NULL || sources == NULL) {
+        goto done;
+    }
+
+    words[word_count++] = project->compiler_command;
+    for (i = 0; i < project->include_paths.count + project->test_directories.count; i++) {
+        const char *path = i < project->include_paths.count
+            ? project->include_paths.entries[i]
+            : project->test_directories.entries[i - project->include_paths.count];
+        char *w = (char *)malloc(strlen(include_flag) + strlen(path) + 2);
+        if (w == NULL) {
+            goto done;
+        }
+        sprintf(w, "%s%s\"", include_flag, path);
+        owned[owned_count++] = w;
+        words[word_count++] = w;
+    }
+
+    for (i = 0; i < project->source_files.count; i++) {
+        sources[source_count++] = project->source_files.entries[i];
+    }
+    for (i = 0; i < file_count; i++) {
+        sources[source_count++] = files[i].label;
+    }
+    sources[source_count++] = runner_c_path;
+
+    /* directory = output_path, build_path "." : works for absolute
+     * Windows paths too, which the library's "starts with /" test
+     * would otherwise treat as relative. */
+    rc = generate_compile_commands(project->output_path, words, word_count, sources, source_count, ".");
+
+done:
+    for (i = 0; i < owned_count; i++) {
+        free(owned[i]);
+    }
+    free(owned);
+    free(words);
+    free(sources);
+    return rc;
 }
 
 /* Returns 1 if "source" tokenizes to an identifier token spelled
@@ -5841,6 +6172,10 @@ CGTestRunResult cgtest_runner_run(const CGTestProject *project)
         }
     }
     fclose(f);
+
+    if (cgtest_runner_write_compile_commands(project, runner_files, runner_file_count, runner_c_path.data) != 0) {
+        fprintf(stderr, "cgtest: warning: could not write compile_commands.json in %s\n", project->output_path);
+    }
 
     t_now = ctimer_now_ms();
     generate_ms = t_now - t_phase;
@@ -6316,17 +6651,7 @@ void arq_msg_insert_line_cstr(Arq_msg *m, arq_uint32_t line_number, char const *
 #ifndef ARQ_BOOL_H
 #define ARQ_BOOL_H
 
-#if defined(_MSC_VER)
-    #include <stdbool.h>
-#elif defined(__cplusplus) || defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
-    /* C++, >= C99 */
-    #include <stdbool.h>
-    typedef bool arq_bool_t;
-#else
-    /* C89 */
-    typedef int arq_bool_t;
-#endif
-
+typedef int arq_bool_t;
 #define ARQ_TRUE  ((arq_bool_t)1)
 #define ARQ_FALSE ((arq_bool_t)0)
 
@@ -9164,7 +9489,7 @@ void cgtest_arq_free(CGTestArgs *args)
 /*** Start of inlined file: cgtest_main.c ***/
 #include <stdio.h>
 
-#define CGTEST_VERSION "0.1.3"
+#define CGTEST_VERSION "0.1.4"
 
 static void print_help(void)
 {
@@ -9181,7 +9506,7 @@ static void print_help(void)
 }
 
 /* Verbatim copy of this repo's own LICENSE file (MIT, covering cgtest
- * itself plus the vendored third_party/arq and third_party/jsmn) - kept
+ * itself plus the vendored third_party/ libraries) - kept
  * in sync by hand, not read from disk, since a downstream build (in
  * particular the single-file cgtest.c amalgamation - see
  * amalgamate_cgtest.c) has no LICENSE file sitting next to it at
@@ -9197,6 +9522,7 @@ static void print_license(void)
     printf("Copyright (c) 2026 Bernhard Bertrand (https://github.com/bartgeier/cgtest)\n");
     printf("Copyright (c) 2010 Serge A. Zaitsev (https://github.com/zserge/jsmn)\n");
     printf("Copyright (c) 2026 Bernhard Bertrand (https://github.com/bartgeier/arq)\n");
+    printf("Copyright (c) 2026 Bernhard Bertrand (https://github.com/bartgeier/gen_compile_commands_json)\n");
     printf("\n");
     printf("Permission is hereby granted, free of charge, to any person obtaining a copy\n");
     printf("of this software and associated documentation files (the \"Software\"), to deal\n");
@@ -9294,7 +9620,12 @@ int main(int argc, char **argv)
             fprintf(stderr, "cgtest: %s\n", project.error);
             exit_code = 1;
         } else {
-            CGTestRunResult result = cgtest_runner_run(&project);
+            CGTestRunResult result;
+            if (project.bad_separators) {
+                fprintf(stderr, "cgtest: warning: cgtest-project.json is not valid JSON "
+                                "(missing or extra comma); --init cannot update it\n");
+            }
+            result = cgtest_runner_run(&project);
             if (!result.ok) {
                 fprintf(stderr, "cgtest: %s\n", result.error);
                 exit_code = 1;
